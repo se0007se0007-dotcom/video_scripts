@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>영상 요약 & 스크립트 생성</title>
+<style>
+  :root {
+    --primary: #4f46e5; --primary-dark: #4338ca;
+    --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --text: #1e293b; --muted: #64748b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', 'Malgun Gothic', sans-serif; background: var(--bg); color: var(--text); }
+  .container { max-width: 960px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 1.5rem; margin-bottom: 4px; }
+  .sub { color: var(--muted); margin-bottom: 24px; font-size: .9rem; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  .dropzone { border: 2px dashed var(--border); border-radius: 12px; padding: 48px 16px; text-align: center; cursor: pointer; transition: .2s; }
+  .dropzone:hover, .dropzone.drag { border-color: var(--primary); background: #eef2ff; }
+  .dropzone p { color: var(--muted); margin-top: 8px; font-size: .85rem; }
+  .btn { display: inline-block; background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 10px 20px; font-size: .95rem; cursor: pointer; }
+  .btn:hover { background: var(--primary-dark); }
+  .btn.sm { padding: 6px 12px; font-size: .8rem; }
+  .btn.outline { background: #fff; color: var(--primary); border: 1px solid var(--primary); }
+  .progress-wrap { background: #e2e8f0; border-radius: 6px; height: 10px; overflow: hidden; margin: 10px 0 6px; }
+  .progress-bar { height: 100%; background: var(--primary); width: 0; transition: width .4s; }
+  .status-msg { font-size: .85rem; color: var(--muted); }
+  .badge { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 99px; background: #eef2ff; color: var(--primary); margin-left: 6px; }
+  .badge.err { background: #fef2f2; color: #dc2626; }
+  .badge.done { background: #f0fdf4; color: #16a34a; }
+  .summary-box { white-space: pre-wrap; line-height: 1.7; font-size: .92rem; }
+  .tabs { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+  .tab { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border); background: #fff; cursor: pointer; font-size: .85rem; }
+  .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; position: sticky; top: 0; }
+  .ts { color: var(--primary); font-family: monospace; white-space: nowrap; }
+  .scroll { max-height: 480px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .files { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .hidden { display: none; }
+  .warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 10px 14px; border-radius: 8px; font-size: .85rem; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🎬 영상 요약 &amp; 스크립트 자동 생성</h1>
+  <div class="sub">영상 업로드 → 내용 요약 + 타임스탬프 스크립트 + 한↔영 번역 자동 생성</div>
+
+  <div id="envWarn" class="warn hidden"></div>
+
+  <div class="card">
+    <div id="dropzone" class="dropzone">
+      <strong>영상 파일을 끌어다 놓거나 클릭하여 선택</strong>
+      <p>MP4, MKV, AVI, MOV, WEBM 등 · 최대 8GB 이상 지원 · 음성파일(MP3/WAV)도 가능</p>
+      <input type="file" id="fileInput" class="hidden"
+             accept="video/*,audio/*,.mkv,.avi,.mov,.flv,.ts,.wmv">
+    </div>
+    <div id="uploadStatus" class="hidden">
+      <div style="margin-top:14px"><strong id="upFileName"></strong>
+        <span id="upPct" class="badge"></span></div>
+      <div class="progress-wrap"><div id="upBar" class="progress-bar"></div></div>
+      <div id="upMsg" class="status-msg"></div>
+    </div>
+  </div>
+
+  <div id="jobCard" class="card hidden">
+    <div><strong id="jobTitle"></strong> <span id="jobBadge" class="badge"></span></div>
+    <div class="progress-wrap"><div id="jobBar" class="progress-bar"></div></div>
+    <div id="jobMsg" class="status-msg"></div>
+  </div>
+
+  <div id="resultCard" class="card hidden">
+    <h2 style="font-size:1.1rem">📋 결과 <span id="metaInfo" class="badge"></span></h2>
+    <div class="tabs">
+      <button class="tab active" data-view="summary">내용 요약</button>
+      <button class="tab" data-view="script">스크립트 (원문+번역)</button>
+      <button class="tab" data-view="original">원문만</button>
+      <button class="tab" data-view="translated">번역만</button>
+    </div>
+    <div id="viewSummary" class="summary-box"></div>
+    <div id="viewScript" class="scroll hidden">
+      <table><thead><tr><th style="width:90px">시간</th><th>원문</th><th>번역</th></tr></thead>
+      <tbody id="scriptBody"></tbody></table>
+    </div>
+    <div id="viewMono" class="scroll hidden">
+      <table><thead><tr><th style="width:90px">시간</th><th>내용</th></tr></thead>
+      <tbody id="monoBody"></tbody></table>
+    </div>
+    <div class="files" id="fileLinks"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let currentJob = null, pollTimer = null, segs = [];
+
+// 환경 확인
+fetch('/api/health').then(r => r.json()).then(h => {
+  const issues = [];
+  if (!h.ffmpeg) issues.push('⚠️ ffmpeg이 설치되어 있지 않습니다. README의 설치 안내를 확인하세요.');
+  if (!h.api_key_set) issues.push('⚠️ ANTHROPIC_API_KEY가 설정되지 않았습니다 (.env 파일). 요약/번역이 실패합니다.');
+  if (issues.length) { $('envWarn').textContent = issues.join('  '); $('envWarn').classList.remove('hidden'); }
+});
+
+// 업로드 UI
+const dz = $('dropzone'), fi = $('fileInput');
+dz.onclick = () => fi.click();
+dz.ondragover = e => { e.preventDefault(); dz.classList.add('drag'); };
+dz.ondragleave = () => dz.classList.remove('drag');
+dz.ondrop = e => { e.preventDefault(); dz.classList.remove('drag');
+  if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+fi.onchange = () => fi.files[0] && uploadFile(fi.files[0]);
+
+function uploadFile(file) {
+  $('uploadStatus').classList.remove('hidden');
+  $('resultCard').classList.add('hidden');
+  $('upFileName').textContent = file.name + ' (' + fmtSize(file.size) + ')';
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload');
+  xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) {
+      const p = Math.round(e.loaded / e.total * 100);
+      $('upBar').style.width = p + '%';
+      $('upPct').textContent = p + '%';
+      $('upMsg').textContent = p < 100 ? '업로드 중...' : '업로드 완료, 처리 시작...';
+    }
+  };
+  xhr.onload = () => {
+    if (xhr.status === 200) {
+      const res = JSON.parse(xhr.responseText);
+      startPolling(res.job_id, file.name);
+    } else {
+      let msg = '업로드 실패';
+      try { msg = JSON.parse(xhr.responseText).detail || msg; } catch(e) {}
+      $('upMsg').textContent = '❌ ' + msg;
+    }
+  };
+  xhr.onerror = () => { $('upMsg').textContent = '❌ 네트워크 오류'; };
+  xhr.send(file);
+}
+
+function startPolling(jobId, name) {
+  currentJob = jobId;
+  $('jobCard').classList.remove('hidden');
+  $('jobTitle').textContent = name;
+  clearInterval(pollTimer);
+  pollTimer = setInterval(poll, 2000);
+  poll();
+}
+
+async function poll() {
+  const r = await fetch('/api/jobs/' + currentJob);
+  if (!r.ok) return;
+  const j = await r.json();
+  $('jobBar').style.width = Math.round((j.progress || 0) * 100) + '%';
+  $('jobMsg').textContent = j.message || '';
+  const badge = $('jobBadge');
+  if (j.status === 'error') {
+    badge.textContent = '오류'; badge.className = 'badge err';
+    $('jobMsg').textContent = '❌ ' + (j.error || '알 수 없는 오류');
+    clearInterval(pollTimer);
+  } else if (j.status === 'done') {
+    badge.textContent = '완료'; badge.className = 'badge done';
+    clearInterval(pollTimer);
+    showResult(j);
+  } else {
+    badge.textContent = '처리 중'; badge.className = 'badge';
+  }
+}
+
+async function showResult(j) {
+  const r = await fetch('/api/jobs/' + j.id + '?segments=true');
+  const full = await r.json();
+  segs = full.segments || [];
+  $('resultCard').classList.remove('hidden');
+  $('metaInfo').textContent =
+    '감지 언어: ' + (j.language || '?').toUpperCase() +
+    ' → ' + (j.target_language || '?').toUpperCase() +
+    ' · 길이 ' + fmtDur(j.duration);
+  $('viewSummary').textContent = j.summary || '';
+
+  const sb = $('scriptBody'); sb.innerHTML = '';
+  segs.forEach(s => {
+    sb.insertAdjacentHTML('beforeend',
+      `<tr><td class="ts">${fmtDur(s.start)}</td><td>${esc(s.text)}</td><td>${esc(s.translated||'')}</td></tr>`);
+  });
+
+  const fl = $('fileLinks'); fl.innerHTML = '';
+  const labels = { summary:'요약(MD)', transcript_txt:'원문 스크립트', transcript_srt:'원문 SRT 자막',
+                   translated_txt:'번역 스크립트', translated_srt:'번역 SRT 자막', bilingual_txt:'원문+번역' };
+  for (const [k, fname] of Object.entries(j.files || {})) {
+    fl.insertAdjacentHTML('beforeend',
+      `<a class="btn sm outline" href="/api/jobs/${j.id}/files/${fname}" download>⬇ ${labels[k]||fname}</a>`);
+  }
+}
+
+// 탭 전환
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  const v = t.dataset.view;
+  $('viewSummary').classList.toggle('hidden', v !== 'summary');
+  $('viewScript').classList.toggle('hidden', v !== 'script');
+  $('viewMono').classList.toggle('hidden', v !== 'original' && v !== 'translated');
+  if (v === 'original' || v === 'translated') {
+    const mb = $('monoBody'); mb.innerHTML = '';
+    const key = v === 'original' ? 'text' : 'translated';
+    segs.forEach(s => mb.insertAdjacentHTML('beforeend',
+      `<tr><td class="ts">${fmtDur(s.start)}</td><td>${esc(s[key]||'')}</td></tr>`));
+  }
+});
+
+function fmtSize(b) {
+  if (b > 1e9) return (b/1e9).toFixed(2) + ' GB';
+  if (b > 1e6) return (b/1e6).toFixed(1) + ' MB';
+  return Math.round(b/1e3) + ' KB';
+}
+function fmtDur(sec) {
+  if (sec == null) return '?';
+  sec = Math.floor(sec);
+  const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60), s = sec%60;
+  return (h ? h+':' : '') + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+}
+function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+</script>
+</body>
+</html>
